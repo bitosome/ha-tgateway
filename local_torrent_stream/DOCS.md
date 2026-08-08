@@ -24,7 +24,9 @@ Home Assistant now calls these add-ons "apps" in current developer documentation
 
 ## Web UI
 
-Home Assistant Ingress exposes a responsive dashboard through **Open Web UI**. It shows live torrent progress, aggregate transfer rates, peers, seeds, active streams, and cache usage. You can add a magnet link, info hash, or authorized torrent URL; remove inactive torrents; run cleanup; and generate the private Stremio manifest URL.
+Home Assistant Ingress exposes a responsive dashboard through **Open Web UI**. It shows live torrent progress, aggregate transfer rates, peers, seeds, active streams, and cache usage. You can add a magnet link, info hash, or authorized torrent URL; remove inactive torrents; run cleanup; configure the maximum cache and inactive retention period; and generate the private Stremio manifest URL.
+
+Automatic cleanup runs every 15 minutes. Torrents with no active stream are removed after the configured retention period. If the cache is over its configured limit, the least-recently-played inactive torrents are removed until usage is within the limit. Active streams are never evicted. Saving storage settings in the web UI also runs cleanup immediately, and these persistent UI values take precedence over `max_cache_gb` and `cleanup_after_hours` from the add-on Configuration tab.
 
 Home Assistant authenticates the Ingress UI. UI management routes only accept traffic from the Ingress proxy or container loopback. The separately exposed gateway API continues to require `api_token` when authentication is enabled.
 

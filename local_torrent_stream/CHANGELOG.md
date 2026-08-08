@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Added persistent cache-size and inactive-retention controls to the Ingress web UI.
+- Apply cleanup immediately after saving storage settings.
+- Documented the automatic 15-minute expiry and least-recently-played eviction policy.
+
 ## 0.2.1
 
 - Fixed zero-byte playback responses by mapping file offsets through libtorrent's `torrent_info` API.

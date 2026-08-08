@@ -101,6 +101,51 @@ async def test_ui_mutations_use_ingress_authentication(tmp_path):
 
 
 @pytest.mark.anyio
+async def test_ui_updates_and_persists_cleanup_settings(tmp_path):
+    app, manager = web_app(tmp_path)
+    transport = httpx.ASGITransport(app=app, client=("172.30.32.2", 1234))
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://gateway"
+    ) as client:
+        initial = await client.get("/ui/api/settings")
+        updated = await client.put(
+            "/ui/api/settings",
+            json={"max_cache_gb": 75, "cleanup_after_hours": 12},
+        )
+
+    assert initial.json() == {
+        "maxCacheGb": 50,
+        "cleanupAfterHours": 24,
+        "cleanupIntervalMinutes": 15,
+    }
+    assert updated.status_code == 200
+    assert updated.json() == {
+        "maxCacheGb": 75,
+        "cleanupAfterHours": 12,
+        "cleanupIntervalMinutes": 15,
+        "removed": [manager.torrent_id],
+    }
+    assert app.state.settings.max_cache_gb == 75
+    assert app.state.settings.cleanup_after_hours == 12
+    assert (app.state.settings.state_path / "ui_settings.json").exists()
+
+
+@pytest.mark.anyio
+async def test_ui_rejects_invalid_cleanup_settings(tmp_path):
+    app, _ = web_app(tmp_path)
+    transport = httpx.ASGITransport(app=app, client=("172.30.32.2", 1234))
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://gateway"
+    ) as client:
+        response = await client.put(
+            "/ui/api/settings",
+            json={"max_cache_gb": 0, "cleanup_after_hours": 24},
+        )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.anyio
 async def test_ui_creates_private_stremio_manifest_url(tmp_path):
     app, _ = web_app(tmp_path)
     transport = httpx.ASGITransport(app=app, client=("172.30.32.2", 1234))

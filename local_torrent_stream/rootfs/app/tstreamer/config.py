@@ -7,9 +7,15 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 LOG = logging.getLogger(__name__)
+UI_SETTINGS_FILENAME = "ui_settings.json"
+
+
+class CleanupSettings(BaseModel):
+    max_cache_gb: int = Field(50, ge=1)
+    cleanup_after_hours: int = Field(24, ge=1)
 
 
 class Settings(BaseModel):
@@ -80,6 +86,22 @@ def load_settings(path: str | Path | None = None) -> Settings:
     settings.download_path.mkdir(parents=True, exist_ok=True)
     settings.state_path.mkdir(parents=True, exist_ok=True)
 
+    override_path = settings.state_path / UI_SETTINGS_FILENAME
+    if override_path.exists():
+        try:
+            overrides = CleanupSettings.model_validate_json(
+                override_path.read_text(encoding="utf-8")
+            )
+            settings.max_cache_gb = overrides.max_cache_gb
+            settings.cleanup_after_hours = overrides.cleanup_after_hours
+            LOG.info(
+                "Loaded web UI cleanup settings cache=%sGB retention=%sh",
+                settings.max_cache_gb,
+                settings.cleanup_after_hours,
+            )
+        except (OSError, ValidationError) as exc:
+            LOG.error("Ignoring invalid web UI settings: %s", exc)
+
     if settings.auth_enabled and not settings.api_token:
         token_path = settings.state_path / "api_token"
         if token_path.exists():
@@ -91,3 +113,22 @@ def load_settings(path: str | Path | None = None) -> Settings:
                 handle.write(settings.api_token)
             LOG.warning("Generated API token; retrieve it from /data/state/api_token")
     return settings
+
+
+def save_cleanup_settings(settings: Settings, values: CleanupSettings) -> None:
+    """Persist web UI overrides atomically under the add-on's durable state path."""
+    settings.state_path.mkdir(parents=True, exist_ok=True)
+    path = settings.state_path / UI_SETTINGS_FILENAME
+    temporary = path.with_suffix(".tmp")
+    payload = values.model_dump_json(indent=2)
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+            handle.write("\n")
+        os.replace(temporary, path)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+    settings.max_cache_gb = values.max_cache_gb
+    settings.cleanup_after_hours = values.cleanup_after_hours

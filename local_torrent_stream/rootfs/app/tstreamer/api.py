@@ -22,7 +22,7 @@ from fastapi.responses import (
 
 from . import __version__
 from .adapter import AIOStreamsAdapter
-from .config import Settings
+from .config import CleanupSettings, Settings, save_cleanup_settings
 from .engine import (
     MetadataTimeout,
     SelectionRequired,
@@ -216,6 +216,23 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
     @app.post("/ui/api/cleanup", dependencies=[Depends(require_ingress)])
     async def web_ui_cleanup():
         return {"removed": await manager.cleanup()}
+
+    def cleanup_settings_response() -> dict[str, int]:
+        return {
+            "maxCacheGb": settings.max_cache_gb,
+            "cleanupAfterHours": settings.cleanup_after_hours,
+            "cleanupIntervalMinutes": 15,
+        }
+
+    @app.get("/ui/api/settings", dependencies=[Depends(require_ingress)])
+    async def web_ui_settings():
+        return cleanup_settings_response()
+
+    @app.put("/ui/api/settings", dependencies=[Depends(require_ingress)])
+    async def web_ui_update_settings(body: CleanupSettings):
+        save_cleanup_settings(settings, body)
+        removed = await manager.cleanup()
+        return {**cleanup_settings_response(), "removed": removed}
 
     @app.get("/ui/api/integration", dependencies=[Depends(require_ingress)])
     async def web_ui_integration():
