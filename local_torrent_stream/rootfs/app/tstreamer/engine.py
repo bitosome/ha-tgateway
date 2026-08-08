@@ -71,6 +71,7 @@ class Entry:
     last_stream_offset: int | None = None
     priority_cursor: int | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    idle_pause_task: asyncio.Task[None] | None = None
 
 
 def _libtorrent():
@@ -172,11 +173,20 @@ class TorrentManager:
             if all(path.exists() for path in requested_resume):
                 break
             await asyncio.sleep(0.1)
-        for task in (self._cleanup_task, self._alert_task):
+        tasks = [
+            task
+            for task in (
+                self._cleanup_task,
+                self._alert_task,
+                *(entry.idle_pause_task for entry in self.entries.values()),
+            )
+            if task
+        ]
+        for task in tasks:
             if task:
                 task.cancel()
         await asyncio.gather(
-            *(task for task in (self._cleanup_task, self._alert_task) if task),
+            *tasks,
             return_exceptions=True,
         )
         self.store.close()
@@ -468,6 +478,11 @@ class TorrentManager:
         entry = self._entry(torrent_id)
         if entry.record.active_streams:
             raise TorrentBusy("torrent is currently being streamed")
+        if entry.idle_pause_task:
+            idle_pause_task = entry.idle_pause_task
+            idle_pause_task.cancel()
+            entry.idle_pause_task = None
+            await asyncio.gather(idle_pause_task, return_exceptions=True)
         flags = self.lt.options_t.delete_files if delete_files else 0
         if entry.handle.is_valid():
             self.session.remove_torrent(entry.handle, flags)
@@ -527,17 +542,20 @@ class TorrentManager:
         chunk_size: int = 1024 * 1024,
     ) -> AsyncIterator[bytes]:
         entry = self._entry(torrent_id)
-        await self.wait_metadata(entry)
-        item = next(
-            (file for file in entry.files if file.index == file_index and file.video),
-            None,
-        )
-        if not item:
-            raise TorrentError("file index is not a supported video")
-        if start < 0 or end < start or end >= item.size:
-            raise TorrentError("invalid stream byte range")
-
         async with self._active_stream(entry):
+            await self.wait_metadata(entry)
+            item = next(
+                (
+                    file
+                    for file in entry.files
+                    if file.index == file_index and file.video
+                ),
+                None,
+            )
+            if not item:
+                raise TorrentError("file index is not a supported video")
+            if start < 0 or end < start or end >= item.size:
+                raise TorrentError("invalid stream byte range")
             await self._prioritize(entry, item, start, end)
             path = self._safe_payload_path(entry.record.id, item.path)
             fd = await self._wait_open(path)
@@ -691,15 +709,57 @@ class TorrentManager:
 
     @asynccontextmanager
     async def _active_stream(self, entry: Entry):
+        was_idle = entry.record.active_streams == 0
+        if entry.idle_pause_task:
+            entry.idle_pause_task.cancel()
+            entry.idle_pause_task = None
         entry.record.active_streams += 1
         entry.record.last_playback_at = utc_now()
-        self._save_record(entry)
         try:
+            if was_idle:
+                self._resume_download(entry)
+            self._save_record(entry)
             yield
         finally:
             entry.record.active_streams = max(0, entry.record.active_streams - 1)
             entry.record.last_playback_at = utc_now()
+            if entry.record.active_streams == 0:
+                entry.idle_pause_task = asyncio.create_task(
+                    self._pause_after_stream_idle(entry),
+                    name=f"pause-idle-{entry.record.id}",
+                )
             self._save_record(entry)
+
+    async def _pause_after_stream_idle(self, entry: Entry) -> None:
+        try:
+            await asyncio.sleep(self.settings.stream_idle_timeout_seconds)
+            if entry.record.active_streams == 0:
+                self._pause_download(entry)
+                self._save_record(entry)
+        except Exception:
+            LOG.exception("Could not pause idle torrent=%s", entry.record.id)
+        finally:
+            if entry.idle_pause_task is asyncio.current_task():
+                entry.idle_pause_task = None
+
+    def _resume_download(self, entry: Entry) -> None:
+        if not entry.handle.is_valid():
+            return
+        entry.handle.resume()
+        entry.record.status = "downloading"
+        LOG.info("Playback started; resumed torrent=%s", entry.record.id)
+
+    def _pause_download(self, entry: Entry) -> None:
+        if not entry.handle.is_valid():
+            return
+        try:
+            entry.handle.clear_piece_deadlines()
+        except (AttributeError, RuntimeError):
+            pass
+        entry.handle.pause()
+        entry.priority_cursor = None
+        entry.record.status = "paused"
+        LOG.info("Playback ended; paused torrent=%s", entry.record.id)
 
     async def debug(self, torrent_id: str) -> DebugInfo:
         entry = self._entry(torrent_id)
@@ -741,10 +801,14 @@ class TorrentManager:
         entry.record.name = ti.name()
         hashes = entry.handle.info_hashes()
         entry.record.info_hash = str(hashes.v1 or hashes.v2)
-        entry.record.status = "downloading"
-        self._save_record(entry)
         entry.handle.unset_flags(self.lt.torrent_flags.upload_mode)
-        entry.handle.resume()
+        if entry.record.active_streams:
+            self._resume_download(entry)
+        elif entry.idle_pause_task:
+            entry.record.status = "downloading"
+        else:
+            self._pause_download(entry)
+        self._save_record(entry)
         LOG.info(
             "Metadata received torrent=%s name=%r files=%d",
             entry.record.id,
@@ -803,6 +867,12 @@ class TorrentManager:
         if status.errc and status.errc.value():
             entry.record.status = "error"
             entry.record.error = status.errc.message()
+        elif (
+            status.has_metadata
+            and entry.record.active_streams == 0
+            and entry.idle_pause_task is None
+        ):
+            entry.record.status = "paused"
         elif status.is_seeding:
             entry.record.status = "seeding"
         elif status.has_metadata:

@@ -34,6 +34,8 @@ The adapter is intentionally outside AIOStreams. AIOStreams 2.32.1 has a support
 
 For a requested file byte range, libtorrent's file-to-piece mapping identifies the urgent pieces. Requested pieces receive priority 7 and deadlines; read-ahead pieces receive priority 6. A non-contiguous request is logged as a seek, reprioritizes around the new offset, and retains a smaller behind/ahead seek window. Distant pieces are deprioritized. Bytes are read with `pread` only after every covering piece is complete.
 
+Each open HTTP response increments the torrent's active-stream count. When the final response closes or the client disconnects, tGateway starts an idle timer. Another range request cancels that timer; otherwise the torrent is paused after `stream_idle_timeout_seconds`. Playback later resumes it automatically. Metadata exchange is allowed before playback, but payload transfer pauses as soon as metadata validation completes unless a stream is already active.
+
 No transcoding or container rewriting occurs. Fusion receives the original MKV, MP4, M4V, AVI, TS, M2TS, or WebM bytes.
 
 ## Persistence and cleanup

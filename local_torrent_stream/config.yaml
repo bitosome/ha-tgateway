@@ -1,6 +1,6 @@
 name: tGateway
 description: tGateway provides seekable local HTTP playback for user-authorized torrents with an AIOStreams adapter
-version: "0.3.1"
+version: "0.4.0"
 slug: local_torrent_stream
 url: https://github.com/bitosome/ha-tgateway
 init: false

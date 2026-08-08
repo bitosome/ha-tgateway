@@ -1,5 +1,12 @@
 # tGateway changelog
 
+## 0.4.0
+
+- Pause torrent payload transfers after the last playback stream has been idle for `stream_idle_timeout_seconds`.
+- Resume downloads automatically when playback starts again.
+- Keep downloads active while any concurrent viewer is still streaming.
+- Pause metadata-ready torrents until a player actually requests content.
+
 ## 0.3.1
 
 - Renamed the application to tGateway across Home Assistant, the web UI, API and Stremio metadata, container labels, and documentation.

@@ -28,6 +28,8 @@ Home Assistant Ingress exposes a responsive dashboard through **Open Web UI**. I
 
 Automatic cleanup runs every 15 minutes. Torrents with no active stream are removed after the configured retention period. If the cache is over its configured limit, the least-recently-played inactive torrents are removed until usage is within the limit. Active streams are never evicted. Saving storage settings in the web UI also runs cleanup immediately, and these persistent UI values take precedence over `max_cache_gb` and `cleanup_after_hours` from the add-on Configuration tab.
 
+tGateway also stops network transfer without deleting the torrent when playback ends. It pauses the torrent after the last HTTP stream has been idle for `stream_idle_timeout_seconds` (30 seconds by default), which groups Stremio's consecutive range requests into one playback session. A new request cancels the pending pause or resumes the torrent automatically. Concurrent viewers are tracked independently, so one viewer disconnecting cannot pause another viewer's stream. Torrents remain available for later playback until the normal cleanup policy removes them.
+
 Home Assistant authenticates the Ingress UI. UI management routes only accept traffic from the Ingress proxy or container loopback. The separately exposed tGateway API continues to require `api_token` when authentication is enabled.
 
 Treat the generated manifest URL as a secret: it contains a derived access token for the Stremio adapter. Stremio add-on clients receive the required CORS header on adapter routes.

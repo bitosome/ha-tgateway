@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +21,9 @@ class TorrentInfo:
     def files(self):
         return FileStorage()
 
+    def name(self):
+        return "Test torrent"
+
     def num_pieces(self):
         return 32
 
@@ -33,6 +37,11 @@ class Handle:
         self.info = torrent_info
         self.priorities = None
         self.deadlines = []
+        self.pause_calls = 0
+        self.resume_calls = 0
+        self.clear_deadline_calls = 0
+        self.unset_flag_calls = []
+        self.fail_resume = False
 
     def torrent_file(self):
         return self.info
@@ -49,6 +58,31 @@ class Handle:
     def is_valid(self):
         return True
 
+    def pause(self):
+        self.pause_calls += 1
+
+    def resume(self):
+        self.resume_calls += 1
+        if self.fail_resume:
+            raise RuntimeError("resume failed")
+
+    def clear_piece_deadlines(self):
+        self.clear_deadline_calls += 1
+
+    def info_hashes(self):
+        return SimpleNamespace(v1="a" * 40, v2=None)
+
+    def unset_flags(self, flags):
+        self.unset_flag_calls.append(flags)
+
+
+class Store:
+    def __init__(self):
+        self.saved = []
+
+    def save(self, record):
+        self.saved.append(record.model_copy(deep=True))
+
 
 def streaming_fixture():
     manager = TorrentManager.__new__(TorrentManager)
@@ -59,6 +93,7 @@ def streaming_fixture():
     )
     torrent_info = TorrentInfo()
     handle = Handle(torrent_info)
+    manager.store = Store()
     entry = Entry(record=TorrentRecord(id="test", source="magnet:test"), handle=handle)
     item = TorrentFile(
         index=9,
@@ -91,3 +126,113 @@ async def test_buffer_wait_maps_selected_file_through_torrent_info():
 
     assert torrent_info.map_calls == [(9, 2048, 1), (9, 3071, 1)]
     assert list(entry.buffered_ranges) == [[2048, 3071]]
+
+
+@pytest.mark.anyio
+async def test_last_stream_pauses_download_and_next_stream_resumes_it():
+    manager, _, handle, entry, _ = streaming_fixture()
+    manager.settings.stream_idle_timeout_seconds = 0
+
+    async with manager._active_stream(entry):
+        assert entry.record.active_streams == 1
+        assert entry.record.status == "downloading"
+        assert handle.resume_calls == 1
+        assert handle.pause_calls == 0
+
+    assert entry.record.active_streams == 0
+    assert entry.idle_pause_task is not None
+    await entry.idle_pause_task
+    assert entry.record.status == "paused"
+    assert handle.pause_calls == 1
+    assert handle.clear_deadline_calls == 1
+
+    async with manager._active_stream(entry):
+        assert handle.resume_calls == 2
+
+    assert entry.idle_pause_task is not None
+    await entry.idle_pause_task
+    assert handle.pause_calls == 2
+
+
+@pytest.mark.anyio
+async def test_one_of_multiple_streams_ending_does_not_pause_torrent():
+    manager, _, handle, entry, _ = streaming_fixture()
+    manager.settings.stream_idle_timeout_seconds = 0
+
+    async with manager._active_stream(entry):
+        async with manager._active_stream(entry):
+            assert entry.record.active_streams == 2
+            assert handle.resume_calls == 1
+        assert entry.record.active_streams == 1
+        assert handle.pause_calls == 0
+
+    assert entry.record.active_streams == 0
+    assert entry.idle_pause_task is not None
+    await entry.idle_pause_task
+    assert handle.pause_calls == 1
+
+
+@pytest.mark.anyio
+async def test_new_stream_cancels_pending_idle_pause():
+    manager, _, handle, entry, _ = streaming_fixture()
+    manager.settings.stream_idle_timeout_seconds = 60
+
+    async with manager._active_stream(entry):
+        pass
+    pending_pause = entry.idle_pause_task
+    assert pending_pause is not None
+
+    async with manager._active_stream(entry):
+        assert pending_pause.cancelled() or pending_pause.cancelling()
+        assert handle.pause_calls == 0
+
+    assert entry.idle_pause_task is not None
+    entry.idle_pause_task.cancel()
+    await asyncio.gather(entry.idle_pause_task, return_exceptions=True)
+
+
+@pytest.mark.anyio
+async def test_resume_failure_does_not_leak_active_stream_count():
+    manager, _, handle, entry, _ = streaming_fixture()
+    handle.fail_resume = True
+
+    with pytest.raises(RuntimeError, match="resume failed"):
+        async with manager._active_stream(entry):
+            pass
+
+    assert entry.record.active_streams == 0
+    assert entry.idle_pause_task is not None
+    entry.idle_pause_task.cancel()
+    await asyncio.gather(entry.idle_pause_task, return_exceptions=True)
+
+
+def test_metadata_ready_without_playback_pauses_payload_download():
+    manager, _, handle, entry, _ = streaming_fixture()
+    manager.lt = SimpleNamespace(
+        torrent_flags=SimpleNamespace(upload_mode="upload-mode")
+    )
+    manager._load_files = lambda value: None
+
+    manager._metadata_received(entry)
+
+    assert handle.unset_flag_calls == ["upload-mode"]
+    assert handle.resume_calls == 0
+    assert handle.pause_calls == 1
+    assert entry.record.status == "paused"
+
+
+@pytest.mark.anyio
+async def test_late_metadata_alert_respects_playback_idle_grace():
+    manager, _, handle, entry, _ = streaming_fixture()
+    manager.lt = SimpleNamespace(
+        torrent_flags=SimpleNamespace(upload_mode="upload-mode")
+    )
+    manager._load_files = lambda value: None
+    entry.idle_pause_task = asyncio.create_task(asyncio.sleep(60))
+
+    manager._metadata_received(entry)
+
+    assert handle.pause_calls == 0
+    assert entry.record.status == "downloading"
+    entry.idle_pause_task.cancel()
+    await asyncio.gather(entry.idle_pause_task, return_exceptions=True)
