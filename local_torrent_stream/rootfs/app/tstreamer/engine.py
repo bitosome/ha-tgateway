@@ -19,6 +19,7 @@ from urllib.parse import quote
 
 import httpx
 
+from . import __version__
 from .config import Settings
 from .models import (
     DebugInfo,
@@ -76,7 +77,9 @@ def _libtorrent():
     try:
         import libtorrent as lt  # type: ignore
     except ImportError as exc:
-        raise RuntimeError("python3-libtorrent is required to run the torrent engine") from exc
+        raise RuntimeError(
+            "python3-libtorrent is required to run the torrent engine"
+        ) from exc
     return lt
 
 
@@ -89,7 +92,10 @@ def magnet_for_hash(info_hash: str, trackers: list[str]) -> str:
     else:
         magnet = f"magnet:?xt=urn:btih:{value}"
     for tracker in trackers[:100]:
-        if tracker.startswith(("http://", "https://", "udp://")) and len(tracker) <= 2048:
+        if (
+            tracker.startswith(("http://", "https://", "udp://"))
+            and len(tracker) <= 2048
+        ):
             magnet += f"&tr={quote(tracker, safe='')}"
     return magnet
 
@@ -105,6 +111,8 @@ class TorrentManager:
         self._cleanup_task: asyncio.Task | None = None
         self._stopping = False
         self._last_status_log = 0.0
+        self._dashboard_cache_bytes = 0
+        self._dashboard_cache_checked_at = 0.0
 
     def _session_settings(self) -> dict[str, Any]:
         return {
@@ -131,7 +139,9 @@ class TorrentManager:
         return session
 
     async def start(self) -> None:
-        self._alert_task = asyncio.create_task(self._alert_loop(), name="libtorrent-alerts")
+        self._alert_task = asyncio.create_task(
+            self._alert_loop(), name="libtorrent-alerts"
+        )
         for record in self.store.all():
             if record.status == "removed":
                 continue
@@ -139,7 +149,9 @@ class TorrentManager:
                 await self._restore(record)
             except Exception as exc:
                 LOG.warning("Could not resume torrent %s: %s", record.id, exc)
-        self._cleanup_task = asyncio.create_task(self._cleanup_loop(), name="torrent-cleanup")
+        self._cleanup_task = asyncio.create_task(
+            self._cleanup_loop(), name="torrent-cleanup"
+        )
 
     async def stop(self) -> None:
         self._stopping = True
@@ -147,9 +159,13 @@ class TorrentManager:
         for entry in list(self.entries.values()):
             try:
                 entry.handle.save_resume_data()
-                requested_resume.append(self.settings.state_path / f"{entry.record.id}.fastresume")
+                requested_resume.append(
+                    self.settings.state_path / f"{entry.record.id}.fastresume"
+                )
             except Exception as exc:
-                LOG.warning("Could not request resume data for %s: %s", entry.record.id, exc)
+                LOG.warning(
+                    "Could not request resume data for %s: %s", entry.record.id, exc
+                )
             self._save_record(entry)
         deadline = time.monotonic() + 3
         while requested_resume and time.monotonic() < deadline:
@@ -204,7 +220,9 @@ class TorrentManager:
                 raise TorrentBusy("maximum active torrent count reached")
 
         if request.torrentUrl:
-            return await self.add_torrent_file(await self._fetch_torrent(request.torrentUrl), request)
+            return await self.add_torrent_file(
+                await self._fetch_torrent(request.torrentUrl), request
+            )
 
         torrent_id = str(uuid.uuid4())
         save_path = self.settings.download_path / torrent_id
@@ -238,7 +256,11 @@ class TorrentManager:
         entry = Entry(record=record, handle=handle)
         self.entries[torrent_id] = entry
         self._save_record(entry)
-        LOG.info("Torrent added id=%s source=%s", torrent_id, "magnet" if source.startswith("magnet:") else source)
+        LOG.info(
+            "Torrent added id=%s source=%s",
+            torrent_id,
+            "magnet" if source.startswith("magnet:") else source,
+        )
         if handle.status().has_metadata:
             self._metadata_received(entry)
         return record
@@ -312,7 +334,9 @@ class TorrentManager:
                     allow_private=self.settings.allow_private_torrent_urls,
                     allowed_hosts=self.settings.allowed_torrent_url_hosts,
                 )
-                async with client.stream("GET", current, headers={"Accept": "application/x-bittorrent"}) as response:
+                async with client.stream(
+                    "GET", current, headers={"Accept": "application/x-bittorrent"}
+                ) as response:
                     if response.status_code in {301, 302, 303, 307, 308}:
                         location = response.headers.get("location")
                         if not location:
@@ -340,6 +364,37 @@ class TorrentManager:
         self._update_record(entry)
         return entry.record
 
+    async def dashboard(self) -> dict[str, Any]:
+        torrents: list[dict[str, Any]] = []
+        for entry in list(self.entries.values()):
+            self._update_record(entry)
+            status = entry.handle.status()
+            torrents.append(
+                {
+                    **entry.record.model_dump(
+                        mode="json", exclude={"source", "request"}
+                    ),
+                    "progress": float(status.progress),
+                    "downloadRate": int(status.download_rate),
+                    "uploadRate": int(status.upload_rate),
+                    "peers": int(status.num_peers),
+                    "seeds": int(status.num_seeds),
+                }
+            )
+        torrents.sort(key=lambda item: item["created_at"], reverse=True)
+        now = time.monotonic()
+        if now - self._dashboard_cache_checked_at >= 30:
+            self._dashboard_cache_bytes = await asyncio.to_thread(self._cache_size)
+            self._dashboard_cache_checked_at = now
+        return {
+            "status": "ok",
+            "version": __version__,
+            "cacheBytes": self._dashboard_cache_bytes,
+            "cacheLimitBytes": self.settings.max_cache_bytes,
+            "maxActiveTorrents": self.settings.max_active_torrents,
+            "torrents": torrents,
+        }
+
     async def list_files(self, torrent_id: str, wait: bool = True) -> list[TorrentFile]:
         entry = self._entry(torrent_id)
         if wait:
@@ -352,9 +407,13 @@ class TorrentManager:
         deadline = time.monotonic() + self.settings.metadata_timeout_seconds
         while True:
             if entry.record.status == "error":
-                raise TorrentError(entry.record.error or "torrent metadata was rejected")
+                raise TorrentError(
+                    entry.record.error or "torrent metadata was rejected"
+                )
             if not entry.handle.is_valid():
-                raise TorrentError("torrent handle became invalid while waiting for metadata")
+                raise TorrentError(
+                    "torrent handle became invalid while waiting for metadata"
+                )
             if entry.handle.status().has_metadata:
                 break
             if time.monotonic() >= deadline:
@@ -363,7 +422,9 @@ class TorrentManager:
         if not entry.files:
             self._metadata_received(entry)
 
-    async def select(self, torrent_id: str, request: SelectRequest | None = None) -> SelectionResult:
+    async def select(
+        self, torrent_id: str, request: SelectRequest | None = None
+    ) -> SelectionResult:
         entry = self._entry(torrent_id)
         await self.wait_metadata(entry)
         request = request or SelectRequest()
@@ -371,15 +432,21 @@ class TorrentManager:
         result = select_video_file(
             entry.files,
             file_index=request.fileIndex,
-            preferred_file=request.preferredFile or (original.preferredFile if original else None),
-            season=request.season if request.season is not None else (original.season if original else None),
-            episode=request.episode if request.episode is not None else (original.episode if original else None),
+            preferred_file=request.preferredFile
+            or (original.preferredFile if original else None),
+            season=request.season
+            if request.season is not None
+            else (original.season if original else None),
+            episode=request.episode
+            if request.episode is not None
+            else (original.episode if original else None),
             absolute_episode=(
                 request.absoluteEpisode
                 if request.absoluteEpisode is not None
                 else (original.absoluteEpisode if original else None)
             ),
-            episode_title=request.episodeTitle or (original.episodeTitle if original else None),
+            episode_title=request.episodeTitle
+            or (original.episodeTitle if original else None),
         )
         if not result.selected:
             raise SelectionRequired(result)
@@ -433,24 +500,38 @@ class TorrentManager:
         total = self._cache_size()
         if total > self.settings.max_cache_bytes:
             candidates = sorted(
-                (entry for entry in self.entries.values() if not entry.record.active_streams),
+                (
+                    entry
+                    for entry in self.entries.values()
+                    if not entry.record.active_streams
+                ),
                 key=lambda item: item.record.last_playback_at or item.record.created_at,
             )
             for entry in candidates:
                 if total <= self.settings.max_cache_bytes:
                     break
-                size = self._directory_size(self.settings.download_path / entry.record.id)
+                size = self._directory_size(
+                    self.settings.download_path / entry.record.id
+                )
                 await self.remove(entry.record.id)
                 removed.append(entry.record.id)
                 total -= size
         return removed
 
     async def stream_bytes(
-        self, torrent_id: str, file_index: int, start: int, end: int, chunk_size: int = 1024 * 1024
+        self,
+        torrent_id: str,
+        file_index: int,
+        start: int,
+        end: int,
+        chunk_size: int = 1024 * 1024,
     ) -> AsyncIterator[bytes]:
         entry = self._entry(torrent_id)
         await self.wait_metadata(entry)
-        item = next((file for file in entry.files if file.index == file_index and file.video), None)
+        item = next(
+            (file for file in entry.files if file.index == file_index and file.video),
+            None,
+        )
         if not item:
             raise TorrentError("file index is not a supported video")
         if start < 0 or end < start or end >= item.size:
@@ -464,8 +545,13 @@ class TorrentManager:
                 offset = start
                 while offset <= end:
                     amount = min(chunk_size, end - offset + 1)
-                    refresh_distance = max(4 * 1024 * 1024, self.settings.seek_buffer_bytes // 2)
-                    if entry.priority_cursor is None or offset - entry.priority_cursor >= refresh_distance:
+                    refresh_distance = max(
+                        4 * 1024 * 1024, self.settings.seek_buffer_bytes // 2
+                    )
+                    if (
+                        entry.priority_cursor is None
+                        or offset - entry.priority_cursor >= refresh_distance
+                    ):
                         await self._apply_priorities(
                             entry,
                             item,
@@ -473,7 +559,9 @@ class TorrentManager:
                             self.settings.seek_buffer_bytes,
                             self.settings.read_ahead_bytes,
                         )
-                    await self._wait_for_file_range(entry, item, offset, offset + amount - 1)
+                    await self._wait_for_file_range(
+                        entry, item, offset, offset + amount - 1
+                    )
                     data = await asyncio.to_thread(os.pread, fd, amount, offset)
                     if not data:
                         await asyncio.sleep(0.05)
@@ -486,11 +574,15 @@ class TorrentManager:
             finally:
                 os.close(fd)
 
-    async def _prioritize(self, entry: Entry, item: TorrentFile, start: int, end: int) -> None:
+    async def _prioritize(
+        self, entry: Entry, item: TorrentFile, start: int, end: int
+    ) -> None:
         seek_reference = entry.last_stream_offset
         if seek_reference is None:
             seek_reference = entry.last_range_end
-        seek = seek_reference is not None and abs(start - seek_reference) > 2 * 1024 * 1024
+        seek = (
+            seek_reference is not None and abs(start - seek_reference) > 2 * 1024 * 1024
+        )
         urgent_bytes = self.settings.seek_buffer_bytes
         if start == 0 and entry.last_range_end is None:
             urgent_bytes = self.settings.initial_buffer_bytes
@@ -561,14 +653,18 @@ class TorrentManager:
             ahead_last,
         )
 
-    async def _wait_for_file_range(self, entry: Entry, item: TorrentFile, start: int, end: int) -> None:
+    async def _wait_for_file_range(
+        self, entry: Entry, item: TorrentFile, start: int, end: int
+    ) -> None:
         files = entry.handle.torrent_file().files()
         first = files.map_file(item.index, start, 1).piece
         last = files.map_file(item.index, end, 1).piece
         last_completed = -1
         deadline = time.monotonic() + self.settings.stream_idle_timeout_seconds
         while True:
-            completed = sum(entry.handle.have_piece(piece) for piece in range(first, last + 1))
+            completed = sum(
+                entry.handle.have_piece(piece) for piece in range(first, last + 1)
+            )
             if completed == last - first + 1:
                 entry.buffered_ranges.append([start, end])
                 return
@@ -576,7 +672,9 @@ class TorrentManager:
                 last_completed = completed
                 deadline = time.monotonic() + self.settings.stream_idle_timeout_seconds
             elif time.monotonic() >= deadline:
-                raise TorrentError("torrent download stalled while buffering requested range")
+                raise TorrentError(
+                    "torrent download stalled while buffering requested range"
+                )
             if not entry.handle.is_valid():
                 raise TorrentError("torrent was removed while buffering")
             await asyncio.sleep(0.1)
@@ -654,7 +752,11 @@ class TorrentManager:
             entry.record.name,
             len(entry.files),
         )
-        LOG.info("Candidate files torrent=%s videos=%s", entry.record.id, [f.path for f in entry.files if f.video])
+        LOG.info(
+            "Candidate files torrent=%s videos=%s",
+            entry.record.id,
+            [f.path for f in entry.files if f.video],
+        )
 
     def _load_files(self, entry: Entry) -> None:
         ti = entry.handle.torrent_file()
@@ -666,11 +768,15 @@ class TorrentManager:
         for index in range(storage.num_files()):
             path = storage.file_path(index).replace("\\", "/")
             if len(path.encode("utf-8")) > 4096 or not safe_metadata_path(path):
-                self.session.remove_torrent(entry.handle, self.lt.options_t.delete_files)
+                self.session.remove_torrent(
+                    entry.handle, self.lt.options_t.delete_files
+                )
                 raise TorrentError(f"unsafe path in torrent metadata: {path!r}")
             try:
                 if storage.file_flags(index) & self.lt.file_flags_t.flag_symlink:
-                    self.session.remove_torrent(entry.handle, self.lt.options_t.delete_files)
+                    self.session.remove_torrent(
+                        entry.handle, self.lt.options_t.delete_files
+                    )
                     raise TorrentError("symlinks in torrent metadata are not supported")
             except AttributeError:
                 pass
@@ -729,7 +835,10 @@ class TorrentManager:
                         entry = self._entry_for_handle(alert.handle)
                         if entry:
                             data = self.lt.write_resume_data_buf(alert.params)
-                            (self.settings.state_path / f"{entry.record.id}.fastresume").write_bytes(data)
+                            (
+                                self.settings.state_path
+                                / f"{entry.record.id}.fastresume"
+                            ).write_bytes(data)
                     elif name in {"torrent_error_alert", "file_error_alert"}:
                         LOG.error("libtorrent alert: %s", alert)
                 now = time.monotonic()
@@ -755,7 +864,9 @@ class TorrentManager:
                 await asyncio.sleep(1)
 
     def _entry_for_handle(self, handle: Any) -> Entry | None:
-        return next((entry for entry in self.entries.values() if entry.handle == handle), None)
+        return next(
+            (entry for entry in self.entries.values() if entry.handle == handle), None
+        )
 
     async def _cleanup_loop(self) -> None:
         while True:
@@ -777,7 +888,11 @@ class TorrentManager:
             for name in files:
                 try:
                     stat = (Path(root) / name).stat()
-                    total += stat.st_blocks * 512 if hasattr(stat, "st_blocks") else stat.st_size
+                    total += (
+                        stat.st_blocks * 512
+                        if hasattr(stat, "st_blocks")
+                        else stat.st_size
+                    )
                 except OSError:
                     pass
         return total

@@ -7,19 +7,28 @@ This add-on is a local fallback for lawful/public-domain or otherwise user-autho
 1. In Home Assistant, open **Settings → Add-ons → Add-on Store → Repositories** and add `https://github.com/bitosome/ha-tgateway`. For local development, you can instead copy `local_torrent_stream` into the Home Assistant `/addons` directory.
 2. In **Settings → Add-ons → Add-on Store**, add the repository, refresh, and install **Local Torrent Stream Gateway**.
 3. Set a long random `api_token`. Keep `auth_enabled: true`.
-4. Set `public_base_url` to the LAN URL Fusion can reach, normally `http://192.168.0.13:8099`.
+4. Set `public_base_url` to the gateway URL your player can reach. Stremio requires HTTPS except on `127.0.0.1`; use a TLS reverse proxy for Stremio clients on other devices.
 5. Set `aiostreams_url` to AIOStreams' direct internal/LAN URL, not its public configure-page URL. Set the configuration UUID and password used by AIOStreams' Search API.
 6. Start the add-on. Enable Watchdog and auto-start.
-7. Retrieve the adapter manifest URL:
+7. Select **Open Web UI**, enter the public gateway URL under **Create manifest**, and use **Copy URL** or **Open in Stremio**. The configured `public_base_url` is filled automatically.
+8. As an API alternative, retrieve the adapter manifest URL with:
 
    ```bash
    curl -H 'Authorization: Bearer YOUR_TOKEN' \
      http://192.168.0.13:8099/api/integration
    ```
 
-8. Install the returned `stremioManifestUrl` in Fusion/Stremio. Remove or disable the old direct AIOStreams manifest in Fusion to avoid duplicate lists.
+9. Install the returned `stremioManifestUrl` in Fusion/Stremio. Remove or disable the old direct AIOStreams manifest in Fusion to avoid duplicate lists.
 
 Home Assistant now calls these add-ons "apps" in current developer documentation; Supervisor continues to support existing add-on repository/config conventions. `/data` is persistent and included in add-on backups.
+
+## Web UI
+
+Home Assistant Ingress exposes a responsive dashboard through **Open Web UI**. It shows live torrent progress, aggregate transfer rates, peers, seeds, active streams, and cache usage. You can add a magnet link, info hash, or authorized torrent URL; remove inactive torrents; run cleanup; and generate the private Stremio manifest URL.
+
+Home Assistant authenticates the Ingress UI. UI management routes only accept traffic from the Ingress proxy or container loopback. The separately exposed gateway API continues to require `api_token` when authentication is enabled.
+
+Treat the generated manifest URL as a secret: it contains a derived access token for the Stremio adapter. Stremio add-on clients receive the required CORS header on adapter routes.
 
 ## Required AIOStreams change
 
@@ -40,7 +49,7 @@ Do not add this adapter back into the same AIOStreams configuration as a custom 
 ```yaml
 port: 8099
 bind_interface: 0.0.0.0
-public_base_url: http://192.168.0.13:8099
+public_base_url: https://torrent.example.com
 download_path: /data/torrents
 max_cache_gb: 50
 max_active_torrents: 5
@@ -89,7 +98,7 @@ If multiple videos have close top scores, playback returns `409` with candidates
 
 **AIOStreams returns 401/invalid details:** `aiostreams_uuid` and `aiostreams_password` must identify the saved AIOStreams configuration, not Home Assistant credentials. The gateway never needs a Home Assistant token.
 
-**Fusion cannot connect:** `public_base_url` must be the Home Assistant LAN IP and published add-on port, not a Docker hostname or ingress URL. Test `/health` from another LAN device.
+**Fusion/Stremio cannot connect:** `public_base_url` must be a URL the player can reach, not a Docker hostname or Home Assistant Ingress URL. Stremio normally requires HTTPS unless the host is `127.0.0.1`. Test `/health` from the player network and verify the TLS reverse proxy forwards the Stremio and stream paths.
 
 **Metadata timeout:** the magnet has no reachable peers/DHT metadata, the torrent is private, or trackers are missing. Check `/api/torrents/{id}/debug` and logs.
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import html
 import json
 import logging
 import time
@@ -11,7 +12,13 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    StreamingResponse,
+)
 
 from . import __version__
 from .adapter import AIOStreamsAdapter
@@ -27,6 +34,7 @@ from .engine import (
 from .models import SelectRequest, TorrentCreate
 from .ranges import RangeNotSatisfiable, parse_range
 from .security import PlaybackSigner
+from .web import UI_CSS, UI_HTML, UI_JS
 
 LOG = logging.getLogger(__name__)
 
@@ -34,7 +42,9 @@ LOG = logging.getLogger(__name__)
 def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
     owns_manager = manager is None
     manager = manager or TorrentManager(settings)
-    signer = PlaybackSigner(settings.api_token or "local-development", settings.playback_token_ttl_seconds)
+    signer = PlaybackSigner(
+        settings.api_token or "local-development", settings.playback_token_ttl_seconds
+    )
     adapter = AIOStreamsAdapter(settings, manager)
 
     @asynccontextmanager
@@ -64,10 +74,14 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
             try:
                 length = int(request.headers.get("content-length", "0") or 0)
             except ValueError:
-                return JSONResponse({"detail": "invalid content length"}, status_code=400)
+                return JSONResponse(
+                    {"detail": "invalid content length"}, status_code=400
+                )
             if length > settings.max_torrent_metadata_bytes:
-                return JSONResponse({"detail": "request body too large"}, status_code=413)
-        if request.url.path.startswith(("/api/", "/stremio/", "/resolve/")):
+                return JSONResponse(
+                    {"detail": "request body too large"}, status_code=413
+                )
+        if request.url.path.startswith(("/api/", "/ui/api/", "/stremio/", "/resolve/")):
             key = request.client.host if request.client else "unknown"
             now = time.monotonic()
             window = rate_windows[key]
@@ -79,6 +93,13 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
+        if request.url.path.startswith("/stremio/"):
+            response.headers["Access-Control-Allow-Origin"] = "*"
+        if request.url.path == "/" or request.url.path.startswith("/ui/"):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; style-src 'self'; script-src 'self'; "
+                "img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'"
+            )
         return response
 
     def require_api_token(authorization: str | None = Header(None)) -> None:
@@ -94,7 +115,17 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
         if not settings.auth_enabled:
             return
         if not signer.verify(request.url.path, expires, signature):
-            raise HTTPException(status_code=401, detail="invalid or expired playback signature")
+            raise HTTPException(
+                status_code=401, detail="invalid or expired playback signature"
+            )
+
+    def require_ingress(request: Request) -> None:
+        client_host = request.client.host if request.client else ""
+        if client_host not in {"172.30.32.2", "127.0.0.1", "::1"}:
+            raise HTTPException(
+                status_code=403,
+                detail="web UI is available through Home Assistant Ingress",
+            )
 
     def public_url(request: Request) -> str:
         return settings.public_base_url or str(request.base_url).rstrip("/")
@@ -114,7 +145,8 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
     @app.exception_handler(SelectionRequired)
     async def selection_handler(_: Request, exc: SelectionRequired):
         return JSONResponse(
-            {"detail": str(exc), "selection": exc.result.model_dump(mode="json")}, status_code=409
+            {"detail": str(exc), "selection": exc.result.model_dump(mode="json")},
+            status_code=409,
         )
 
     @app.exception_handler(TorrentError)
@@ -134,27 +166,100 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
             "api": 1,
         }
 
-    @app.post("/api/torrents", status_code=201, dependencies=[Depends(require_api_token)])
-    async def add_torrent(body: TorrentCreate):
-        return (await manager.add(body)).model_dump(mode="json", exclude={"source", "request"})
+    @app.get("/", response_class=HTMLResponse, dependencies=[Depends(require_ingress)])
+    async def web_ui(request: Request):
+        ingress_base = request.headers.get("x-ingress-path", "/")
+        if not ingress_base.startswith("/") or any(
+            char in ingress_base for char in "\r\n"
+        ):
+            ingress_base = "/"
+        ingress_base = html.escape(f"{ingress_base.rstrip('/')}/", quote=True)
+        return HTMLResponse(UI_HTML.replace("__INGRESS_BASE__", ingress_base))
 
-    @app.post("/api/torrents/file", status_code=201, dependencies=[Depends(require_api_token)])
+    @app.get(
+        "/ui/app.css",
+        response_class=PlainTextResponse,
+        dependencies=[Depends(require_ingress)],
+    )
+    async def web_ui_css():
+        return PlainTextResponse(UI_CSS, media_type="text/css")
+
+    @app.get(
+        "/ui/app.js",
+        response_class=PlainTextResponse,
+        dependencies=[Depends(require_ingress)],
+    )
+    async def web_ui_js():
+        return PlainTextResponse(UI_JS, media_type="text/javascript")
+
+    @app.get("/ui/api/status", dependencies=[Depends(require_ingress)])
+    async def web_ui_status():
+        return await manager.dashboard()
+
+    @app.post(
+        "/ui/api/torrents", status_code=201, dependencies=[Depends(require_ingress)]
+    )
+    async def web_ui_add_torrent(body: TorrentCreate):
+        return (await manager.add(body)).model_dump(
+            mode="json", exclude={"source", "request"}
+        )
+
+    @app.delete(
+        "/ui/api/torrents/{torrent_id}",
+        status_code=204,
+        dependencies=[Depends(require_ingress)],
+    )
+    async def web_ui_delete_torrent(torrent_id: str):
+        await manager.remove(torrent_id)
+        return Response(status_code=204)
+
+    @app.post("/ui/api/cleanup", dependencies=[Depends(require_ingress)])
+    async def web_ui_cleanup():
+        return {"removed": await manager.cleanup()}
+
+    @app.get("/ui/api/integration", dependencies=[Depends(require_ingress)])
+    async def web_ui_integration():
+        manifest_path = f"/stremio/{signer.adapter_token()}/manifest.json"
+        base = settings.public_base_url.rstrip("/")
+        return {
+            "publicBaseUrl": base or None,
+            "manifestPath": manifest_path,
+            "manifestUrl": f"{base}{manifest_path}" if base else None,
+        }
+
+    @app.post(
+        "/api/torrents", status_code=201, dependencies=[Depends(require_api_token)]
+    )
+    async def add_torrent(body: TorrentCreate):
+        return (await manager.add(body)).model_dump(
+            mode="json", exclude={"source", "request"}
+        )
+
+    @app.post(
+        "/api/torrents/file", status_code=201, dependencies=[Depends(require_api_token)]
+    )
     async def add_torrent_file(
         request: Request,
         file_index: int | None = Query(None, alias="fileIndex", ge=0),
-        preferred_file: str | None = Query(None, alias="preferredFile", max_length=1024),
+        preferred_file: str | None = Query(
+            None, alias="preferredFile", max_length=1024
+        ),
         season: int | None = Query(None, ge=0),
         episode: int | None = Query(None, ge=0),
         absolute_episode: int | None = Query(None, alias="absoluteEpisode", ge=0),
     ):
         content_type = request.headers.get("content-type", "").split(";", 1)[0]
         if content_type not in {"application/x-bittorrent", "application/octet-stream"}:
-            raise HTTPException(status_code=415, detail="expected raw BitTorrent metadata")
+            raise HTTPException(
+                status_code=415, detail="expected raw BitTorrent metadata"
+            )
         body = bytearray()
         async for chunk in request.stream():
             body.extend(chunk)
             if len(body) > settings.max_torrent_metadata_bytes:
-                raise HTTPException(status_code=413, detail="torrent metadata is too large")
+                raise HTTPException(
+                    status_code=413, detail="torrent metadata is too large"
+                )
         hint = TorrentCreate(
             infoHash="0" * 40,
             fileIndex=file_index,
@@ -168,22 +273,38 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
 
     @app.get("/api/torrents/{torrent_id}", dependencies=[Depends(require_api_token)])
     async def get_torrent(torrent_id: str):
-        return (await manager.get(torrent_id)).model_dump(mode="json", exclude={"source", "request"})
+        return (await manager.get(torrent_id)).model_dump(
+            mode="json", exclude={"source", "request"}
+        )
 
-    @app.delete("/api/torrents/{torrent_id}", status_code=204, dependencies=[Depends(require_api_token)])
+    @app.delete(
+        "/api/torrents/{torrent_id}",
+        status_code=204,
+        dependencies=[Depends(require_api_token)],
+    )
     async def delete_torrent(torrent_id: str):
         await manager.remove(torrent_id)
         return Response(status_code=204)
 
-    @app.get("/api/torrents/{torrent_id}/files", dependencies=[Depends(require_api_token)])
+    @app.get(
+        "/api/torrents/{torrent_id}/files", dependencies=[Depends(require_api_token)]
+    )
     async def torrent_files(torrent_id: str):
-        return {"files": [item.model_dump() for item in await manager.list_files(torrent_id)]}
+        return {
+            "files": [
+                item.model_dump() for item in await manager.list_files(torrent_id)
+            ]
+        }
 
-    @app.post("/api/torrents/{torrent_id}/select", dependencies=[Depends(require_api_token)])
+    @app.post(
+        "/api/torrents/{torrent_id}/select", dependencies=[Depends(require_api_token)]
+    )
     async def select_file(torrent_id: str, body: SelectRequest):
         return (await manager.select(torrent_id, body)).model_dump(mode="json")
 
-    @app.get("/api/torrents/{torrent_id}/debug", dependencies=[Depends(require_api_token)])
+    @app.get(
+        "/api/torrents/{torrent_id}/debug", dependencies=[Depends(require_api_token)]
+    )
     async def torrent_debug(torrent_id: str):
         return (await manager.debug(torrent_id)).model_dump(mode="json")
 
@@ -197,7 +318,9 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
         return {
             "stremioManifestUrl": f"{base}/stremio/{signer.adapter_token()}/manifest.json",
             "aiostreamsSearchUrl": (
-                f"{settings.aiostreams_url}/api/v1/search" if settings.aiostreams_url else None
+                f"{settings.aiostreams_url}/api/v1/search"
+                if settings.aiostreams_url
+                else None
             ),
             "cachedDebridPassThrough": True,
             "localFallbackTypes": ["p2p", "uncached-with-infoHash"],
@@ -214,7 +337,10 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
     ):
         require_playback(request, expires, signature)
         files = await manager.list_files(torrent_id)
-        item = next((value for value in files if value.index == file_index and value.video), None)
+        item = next(
+            (value for value in files if value.index == file_index and value.video),
+            None,
+        )
         if not item:
             raise HTTPException(status_code=404, detail="video file not found")
         try:
@@ -222,7 +348,10 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
         except RangeNotSatisfiable as exc:
             return Response(
                 status_code=416,
-                headers={"Content-Range": f"bytes */{item.size}", "Accept-Ranges": "bytes"},
+                headers={
+                    "Content-Range": f"bytes */{item.size}",
+                    "Accept-Ranges": "bytes",
+                },
                 content=str(exc),
             )
         partial = range_header is not None
@@ -239,7 +368,9 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
         if head_only:
             return Response(status_code=response_status, headers=headers)
         return StreamingResponse(
-            manager.stream_bytes(torrent_id, file_index, requested.start, requested.end),
+            manager.stream_bytes(
+                torrent_id, file_index, requested.start, requested.end
+            ),
             status_code=response_status,
             headers=headers,
             media_type=headers["Content-Type"],
@@ -298,14 +429,20 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
         signature: str = Query(...),
     ):
         signed_target = f"{request.url.path}?payload={payload}"
-        if settings.auth_enabled and not signer.verify(signed_target, expires, signature):
-            raise HTTPException(status_code=401, detail="invalid or expired resolver signature")
+        if settings.auth_enabled and not signer.verify(
+            signed_target, expires, signature
+        ):
+            raise HTTPException(
+                status_code=401, detail="invalid or expired resolver signature"
+            )
         try:
             padding = "=" * (-len(payload) % 4)
             values = json.loads(base64.urlsafe_b64decode(payload + padding))
             torrent_request = TorrentCreate(infoHash=info_hash, **values)
         except Exception as exc:
-            raise HTTPException(status_code=400, detail="invalid resolver payload") from exc
+            raise HTTPException(
+                status_code=400, detail="invalid resolver payload"
+            ) from exc
         record = await manager.add(torrent_request)
         if torrent_request.fileIndex is not None:
             path = f"/stream/{record.id}/{torrent_request.fileIndex}"
@@ -332,7 +469,9 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
     def require_adapter_token(access_token: str) -> None:
         import hmac
 
-        if settings.auth_enabled and not hmac.compare_digest(access_token, signer.adapter_token()):
+        if settings.auth_enabled and not hmac.compare_digest(
+            access_token, signer.adapter_token()
+        ):
             raise HTTPException(status_code=401, detail="invalid adapter token")
 
     @app.get("/stremio/{access_token}/manifest.json")
@@ -341,13 +480,19 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
         return manifest
 
     @app.get("/stremio/{access_token}/stream/{media_type}/{media_id}.json")
-    async def stremio_streams(request: Request, access_token: str, media_type: str, media_id: str):
+    async def stremio_streams(
+        request: Request, access_token: str, media_type: str, media_id: str
+    ):
         require_adapter_token(access_token)
         try:
-            return await adapter.streams(media_type, media_id, public_url(request), signer)
+            return await adapter.streams(
+                media_type, media_id, public_url(request), signer
+            )
         except httpx.HTTPStatusError as exc:
             LOG.warning("AIOStreams search HTTP error: %s", exc)
-            raise HTTPException(status_code=502, detail="AIOStreams search request failed") from exc
+            raise HTTPException(
+                status_code=502, detail="AIOStreams search request failed"
+            ) from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 

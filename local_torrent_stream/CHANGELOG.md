@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+- Added a responsive Home Assistant Ingress web UI.
+- Added live torrent progress, transfer rates, peer counts, and cache usage.
+- Added UI actions for adding torrents, removing torrents, and running cleanup.
+- Added signed Stremio manifest generation with copy and install actions.
+- Added the CORS response required by Stremio add-on clients.
+- Synchronized the runtime and container version metadata with the add-on version.
+
 ## 0.1.1
 
 - Fix startup with libtorrent 2.0 by configuring PEX as a session extension instead of an invalid settings key.
