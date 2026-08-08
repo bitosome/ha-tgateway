@@ -99,7 +99,7 @@ class TorrentManager:
         self.settings = settings
         self.store = store or StateStore(settings.state_path / "gateway.sqlite3")
         self.lt = _libtorrent()
-        self.session = self.lt.session(self._session_settings())
+        self.session = self._create_session()
         self.entries: dict[str, Entry] = {}
         self._alert_task: asyncio.Task | None = None
         self._cleanup_task: asyncio.Task | None = None
@@ -113,11 +113,22 @@ class TorrentManager:
             "upload_rate_limit": self.settings.upload_rate_limit_kbps * 1024,
             "enable_dht": self.settings.enable_dht,
             "enable_lsd": self.settings.enable_lsd,
-            "enable_pex": self.settings.enable_pex,
             "max_metadata_size": self.settings.max_torrent_metadata_bytes,
             "max_piece_count": 2_000_000,
             "alert_mask": 0x7FFFFFFF,
         }
+
+    def _create_session(self) -> Any:
+        session_settings = self._session_settings()
+        if self.settings.enable_pex:
+            # libtorrent enables ut_metadata, ut_pex, and smart_ban as its
+            # default plugins. PEX is an extension, not a settings_pack key.
+            return self.lt.session(session_settings)
+
+        session = self.lt.session(session_settings, flags=0)
+        session.add_extension("ut_metadata")
+        session.add_extension("smart_ban")
+        return session
 
     async def start(self) -> None:
         self._alert_task = asyncio.create_task(self._alert_loop(), name="libtorrent-alerts")

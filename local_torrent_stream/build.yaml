@@ -1,5 +1,0 @@
-# Compatibility metadata for older Supervisor builders. New Home Assistant
-# builders use the multi-platform FROM line in Dockerfile directly.
-build_from:
-  amd64: debian:bookworm-slim
-  aarch64: debian:bookworm-slim
