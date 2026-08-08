@@ -1,6 +1,6 @@
-name: Local Torrent Stream Gateway
-description: Seekable local HTTP playback for user-authorized torrents, with an AIOStreams adapter
-version: "0.3.0"
+name: tGateway
+description: tGateway provides seekable local HTTP playback for user-authorized torrents with an AIOStreams adapter
+version: "0.3.1"
 slug: local_torrent_stream
 url: https://github.com/bitosome/ha-tgateway
 init: false
@@ -12,12 +12,12 @@ arch:
 ports:
   8099/tcp: 8099
 ports_description:
-  8099/tcp: Gateway API, Stremio adapter, and HTTP streams
+  8099/tcp: tGateway API, Stremio adapter, and HTTP streams
 watchdog: http://[HOST]:[PORT:8099]/health
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:download-network-outline
-panel_title: Torrent Gateway
+panel_title: tGateway
 options:
   port: 8099
   bind_interface: 0.0.0.0

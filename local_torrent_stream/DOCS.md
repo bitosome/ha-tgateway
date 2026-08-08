@@ -1,16 +1,16 @@
-# Local Torrent Stream Gateway
+# tGateway
 
-This add-on is a local fallback for lawful/public-domain or otherwise user-authorized torrents. It does not replace AIOStreams or Prowlarr and does not transcode.
+tGateway is a local fallback for lawful/public-domain or otherwise user-authorized torrents. It does not replace AIOStreams or Prowlarr and does not transcode.
 
 ## Installation
 
 1. In Home Assistant, open **Settings → Add-ons → Add-on Store → Repositories** and add `https://github.com/bitosome/ha-tgateway`. For local development, you can instead copy `local_torrent_stream` into the Home Assistant `/addons` directory.
-2. In **Settings → Add-ons → Add-on Store**, add the repository, refresh, and install **Local Torrent Stream Gateway**.
+2. In **Settings → Add-ons → Add-on Store**, add the repository, refresh, and install **tGateway**.
 3. Set a long random `api_token`. Keep `auth_enabled: true`.
-4. Set `public_base_url` to the gateway URL your player can reach. Stremio requires HTTPS except on `127.0.0.1`; use a TLS reverse proxy for Stremio clients on other devices.
+4. Set `public_base_url` to the tGateway URL your player can reach. Stremio requires HTTPS except on `127.0.0.1`; use a TLS reverse proxy for Stremio clients on other devices.
 5. Set `aiostreams_url` to AIOStreams' direct internal/LAN URL, not its public configure-page URL. Set the configuration UUID and password used by AIOStreams' Search API.
 6. Start the add-on. Enable Watchdog and auto-start.
-7. Select **Open Web UI**, enter the public gateway URL under **Create manifest**, and use **Copy URL** or **Open in Stremio**. The configured `public_base_url` is filled automatically.
+7. Select **Open Web UI**, enter the public tGateway URL under **Create manifest**, and use **Copy URL** or **Open in Stremio**. The configured `public_base_url` is filled automatically.
 8. As an API alternative, retrieve the adapter manifest URL with:
 
    ```bash
@@ -28,7 +28,7 @@ Home Assistant Ingress exposes a responsive dashboard through **Open Web UI**. I
 
 Automatic cleanup runs every 15 minutes. Torrents with no active stream are removed after the configured retention period. If the cache is over its configured limit, the least-recently-played inactive torrents are removed until usage is within the limit. Active streams are never evicted. Saving storage settings in the web UI also runs cleanup immediately, and these persistent UI values take precedence over `max_cache_gb` and `cleanup_after_hours` from the add-on Configuration tab.
 
-Home Assistant authenticates the Ingress UI. UI management routes only accept traffic from the Ingress proxy or container loopback. The separately exposed gateway API continues to require `api_token` when authentication is enabled.
+Home Assistant authenticates the Ingress UI. UI management routes only accept traffic from the Ingress proxy or container loopback. The separately exposed tGateway API continues to require `api_token` when authentication is enabled.
 
 Treat the generated manifest URL as a secret: it contains a derived access token for the Stremio adapter. Stremio add-on clients receive the required CORS header on adapter routes.
 
@@ -42,7 +42,7 @@ In the AIOStreams configuration UI:
 2. Under cache/uncached filtering, allow uncached results globally or narrowly for the Prowlarr/add-ons intended for local fallback.
 3. Enable P2P output on selected upstream add-ons where available.
 4. Keep existing Russian/language, resolution, quality, matching, deduplication, and result-limit rules.
-5. Save the configuration used by the UUID/password supplied to this gateway.
+5. Save the configuration used by the UUID/password supplied to tGateway.
 
 Do not add this adapter back into the same AIOStreams configuration as a custom source: that would recurse. Fusion installs the adapter; the adapter calls AIOStreams' supported Search API.
 
@@ -84,7 +84,7 @@ The port is exposed to the LAN through Supervisor. Authentication is still requi
 
 An explicit `fileIndex` wins. Otherwise candidates are scored by exact preferred filename, explicit `SxxEyy`/`1x11`, single or absolute episode number (including `001.mkv` style packs), season directory, and normalized episode-title tokens. Unicode is normalized with NFKC and compared case-insensitively. Unsupported extensions are ignored.
 
-If multiple videos have close top scores, playback returns `409` with candidates and reasons. Use `POST /api/torrents/{id}/select` with a file index or more specific metadata; the gateway never silently chooses the largest arbitrary file in an ambiguous pack.
+If multiple videos have close top scores, playback returns `409` with candidates and reasons. Use `POST /api/torrents/{id}/select` with a file index or more specific metadata; tGateway never silently chooses the largest arbitrary file in an ambiguous pack.
 
 ## Storage and traffic
 
@@ -98,7 +98,7 @@ If multiple videos have close top scores, playback returns `409` with candidates
 
 **Only Real-Debrid results appear:** AIOStreams is still excluding uncached/P2P results. Review the required AIOStreams change above. Query its Search API directly and confirm at least one result has `type: p2p` or `cached: false` plus `infoHash`.
 
-**AIOStreams returns 401/invalid details:** `aiostreams_uuid` and `aiostreams_password` must identify the saved AIOStreams configuration, not Home Assistant credentials. The gateway never needs a Home Assistant token.
+**AIOStreams returns 401/invalid details:** `aiostreams_uuid` and `aiostreams_password` must identify the saved AIOStreams configuration, not Home Assistant credentials. tGateway never needs a Home Assistant token.
 
 **Fusion/Stremio cannot connect:** `public_base_url` must be a URL the player can reach, not a Docker hostname or Home Assistant Ingress URL. Stremio normally requires HTTPS unless the host is `127.0.0.1`. Test `/health` from the player network and verify the TLS reverse proxy forwards the Stremio and stream paths.
 
@@ -108,7 +108,7 @@ If multiple videos have close top scores, playback returns `409` with candidates
 
 **Seeking stalls:** raise `seek_buffer_mb` and `read_ahead_mb`, confirm enough peers exist, and avoid setting a restrictive download limit. Logs show range and piece reprioritization.
 
-**Video downloads but will not play:** the gateway does not transcode. Fusion/Apple TV must support the source codecs/container even when the extension is supported by the gateway.
+**Video downloads but will not play:** tGateway does not transcode. Fusion/Apple TV must support the source codecs/container even when the extension is supported by tGateway.
 
 ## Security notes
 

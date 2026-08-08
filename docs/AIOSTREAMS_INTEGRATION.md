@@ -1,4 +1,4 @@
-# AIOStreams 2.32.1 integration report
+# tGateway integration with AIOStreams 2.32.1
 
 Inspection date: 2026-08-08. Installed version: **2.32.1**, read from the locally supplied AIOStreams configuration screenshot. The implementation was checked against the exact upstream [`v2.32.1` tag](https://github.com/Viren070/AIOStreams/tree/v2.32.1), not an assumed API.
 
@@ -15,7 +15,7 @@ The two local configuration exports were inspected without copying credentials. 
 - Comet `includeP2P: false`; MediaFusion `useCachedResultsOnly: true` and `includeP2P: false`.
 - No configured stream proxy and no enabled StremThru Torz preset in this export.
 
-The last four facts matter: the current configuration removes most fallback candidates before an external resolver can see them. Installation therefore requires allowing uncached/P2P results from the chosen source(s); the gateway does not change the user's configuration automatically.
+The last four facts matter: the current configuration removes most fallback candidates before an external resolver can see them. Installation therefore requires allowing uncached/P2P results from the chosen source(s); tGateway does not change the user's configuration automatically.
 
 ## Stream representation in 2.32.1
 
@@ -45,7 +45,7 @@ The decisive endpoint is documented upstream as [`GET /api/v1/search`](https://g
 
 ## Chosen integration
 
-Fusion installs the gateway's Stremio manifest. For each stream request the gateway calls the configured AIOStreams Search API with `format=true`, using the AIOStreams configuration UUID/password. AIOStreams still performs discovery, Real-Debrid processing, language preference, matching, filtering, deduplication, ranking, limits, and formatting.
+Fusion installs the tGateway Stremio manifest. For each stream request tGateway calls the configured AIOStreams Search API with `format=true`, using the AIOStreams configuration UUID/password. AIOStreams still performs discovery, Real-Debrid processing, language preference, matching, filtering, deduplication, ranking, limits, and formatting.
 
 The adapter preserves every playable cached result URL. It rewrites only:
 

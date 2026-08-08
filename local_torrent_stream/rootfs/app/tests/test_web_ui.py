@@ -61,11 +61,13 @@ async def test_ingress_ui_and_status(tmp_path):
             headers={"X-Ingress-Path": "/api/hassio_ingress/example"},
         )
         status = await client.get("/ui/api/status")
+        version = await client.get("/version")
 
     assert page.status_code == 200
     assert '<base href="/api/hassio_ingress/example/">' in page.text
-    assert "Torrent Gateway" in page.text
+    assert "tGateway" in page.text
     assert status.json()["cacheBytes"] == 1024
+    assert version.json()["name"] == "tGateway"
 
 
 @pytest.mark.anyio
@@ -161,5 +163,6 @@ async def test_ui_creates_private_stremio_manifest_url(tmp_path):
     assert payload["manifestPath"].startswith("/stremio/")
     assert payload["manifestPath"].endswith("/manifest.json")
     assert manifest.status_code == 200
+    assert manifest.json()["name"] == "tGateway"
     assert manifest.json()["resources"] == ["stream"]
     assert manifest.headers["access-control-allow-origin"] == "*"

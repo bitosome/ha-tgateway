@@ -1,3 +1,4 @@
-"""Local Torrent Stream Gateway."""
+"""tGateway."""
 
-__version__ = "0.3.0"
+APP_NAME = "tGateway"
+__version__ = "0.3.1"

@@ -1,4 +1,4 @@
-# HTTP API
+# tGateway HTTP API
 
 `GET /health` and `GET /version` are public and contain no secrets. All `/api/*` management routes require `Authorization: Bearer <api_token>` when authentication is enabled.
 

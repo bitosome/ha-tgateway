@@ -1,7 +1,7 @@
 FROM debian:bookworm-slim
 
 ARG BUILD_ARCH
-ARG BUILD_VERSION=0.3.0
+ARG BUILD_VERSION=0.3.1
 
 ENV LANG=C.UTF-8 \
     PYTHONUNBUFFERED=1 \
@@ -22,8 +22,8 @@ COPY run.sh /run.sh
 RUN chmod 0755 /run.sh \
     && mkdir -p /data/torrents /data/state
 
-LABEL io.hass.name="Local Torrent Stream Gateway" \
-      io.hass.description="Local libtorrent-to-HTTP gateway with AIOStreams adapter" \
+LABEL io.hass.name="tGateway" \
+      io.hass.description="tGateway provides local libtorrent-to-HTTP streaming with an AIOStreams adapter" \
       io.hass.arch="${BUILD_ARCH}" \
       io.hass.type="addon" \
       io.hass.version="${BUILD_VERSION}"

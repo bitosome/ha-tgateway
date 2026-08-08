@@ -20,7 +20,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 
-from . import __version__
+from . import APP_NAME, __version__
 from .adapter import AIOStreamsAdapter
 from .config import CleanupSettings, Settings, save_cleanup_settings
 from .engine import (
@@ -56,7 +56,7 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
             await manager.stop()
 
     app = FastAPI(
-        title="Local Torrent Stream Gateway",
+        title=APP_NAME,
         version=__version__,
         docs_url=None,
         redoc_url=None,
@@ -160,7 +160,7 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
     @app.get("/version")
     async def version():
         return {
-            "name": "Local Torrent Stream Gateway",
+            "name": APP_NAME,
             "version": __version__,
             "engine": "libtorrent-rasterbar",
             "api": 1,
@@ -474,8 +474,8 @@ def create_app(settings: Settings, manager: Any | None = None) -> FastAPI:
     manifest = {
         "id": "org.local.torrent.stream.gateway",
         "version": __version__,
-        "name": "AIOStreams + Local Torrent Fallback",
-        "description": "AIOStreams results with local HTTP fallback for uncached torrents",
+        "name": APP_NAME,
+        "description": "AIOStreams results with tGateway HTTP fallback for uncached torrents",
         "resources": ["stream"],
         "types": ["movie", "series", "anime"],
         "catalogs": [],

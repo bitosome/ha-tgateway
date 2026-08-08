@@ -7,7 +7,7 @@ UI_HTML = """<!doctype html>
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <base href="__INGRESS_BASE__">
-  <title>Local Torrent Stream Gateway</title>
+  <title>tGateway</title>
   <link rel="stylesheet" href="ui/app.css">
 </head>
 <body>
@@ -15,7 +15,7 @@ UI_HTML = """<!doctype html>
     <header>
       <div>
         <p class="eyebrow">HOME ASSISTANT</p>
-        <h1>Torrent Gateway</h1>
+        <h1>tGateway</h1>
         <p class="subtitle">Local, seekable streaming at a glance.</p>
       </div>
       <div class="header-actions">
@@ -24,7 +24,7 @@ UI_HTML = """<!doctype html>
       </div>
     </header>
 
-    <section class="metrics" aria-label="Gateway summary">
+    <section class="metrics" aria-label="tGateway summary">
       <article><span>Active torrents</span><strong id="torrent-count">—</strong><small id="torrent-limit">Loading</small></article>
       <article><span>Download</span><strong id="download-rate">—</strong><small>Combined transfer rate</small></article>
       <article><span>Upload</span><strong id="upload-rate">—</strong><small>Combined transfer rate</small></article>
@@ -47,9 +47,9 @@ UI_HTML = """<!doctype html>
       <div class="section-heading">
         <div><p class="eyebrow">STREMIO</p><h2>Create manifest</h2></div>
       </div>
-      <p class="section-copy">Generate the private manifest URL for this gateway. Use an HTTPS address that Stremio can reach.</p>
+      <p class="section-copy">Generate the private manifest URL for tGateway. Use an HTTPS address that Stremio can reach.</p>
       <div class="manifest-builder">
-        <label><span>Public gateway URL</span><input id="gateway-url" type="url" autocomplete="url" placeholder="https://torrent.example.com"></label>
+        <label><span>Public tGateway URL</span><input id="gateway-url" type="url" autocomplete="url" placeholder="https://torrent.example.com"></label>
         <button id="generate-manifest" class="primary">Create manifest</button>
       </div>
       <div id="manifest-result" class="manifest-result" hidden>
@@ -80,7 +80,7 @@ UI_HTML = """<!doctype html>
       <div id="torrent-list" class="torrent-list" aria-live="polite"></div>
     </section>
 
-    <footer><span id="version">Gateway</span><span>Data refreshes every 5 seconds</span></footer>
+    <footer><span id="version">tGateway</span><span>Data refreshes every 5 seconds</span></footer>
   </main>
   <script src="ui/app.js" defer></script>
 </body>
@@ -103,14 +103,14 @@ const esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 async function request(path,options={}){const r=await fetch(path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});if(!r.ok){let msg=`Request failed (${r.status})`;try{msg=(await r.json()).detail||msg}catch{}throw new Error(msg)}return r.status===204?null:r.json()}
 function render(data){
   const ts=data.torrents||[];const down=ts.reduce((n,t)=>n+(t.downloadRate||0),0);const up=ts.reduce((n,t)=>n+(t.uploadRate||0),0);
-  $('#health').className='badge ok';$('#health').innerHTML='<i></i> Online';$('#torrent-count').textContent=ts.length;$('#torrent-limit').textContent=`Limit ${data.maxActiveTorrents}`;$('#download-rate').textContent=fmtRate(down);$('#upload-rate').textContent=fmtRate(up);$('#cache-used').textContent=fmtBytes(data.cacheBytes);$('#cache-limit').textContent=`of ${fmtBytes(data.cacheLimitBytes)}`;$('#cache-meter').style.width=`${Math.min(100,(data.cacheBytes/data.cacheLimitBytes)*100)||0}%`;$('#version').textContent=`Gateway ${data.version}`;
+  $('#health').className='badge ok';$('#health').innerHTML='<i></i> Online';$('#torrent-count').textContent=ts.length;$('#torrent-limit').textContent=`Limit ${data.maxActiveTorrents}`;$('#download-rate').textContent=fmtRate(down);$('#upload-rate').textContent=fmtRate(up);$('#cache-used').textContent=fmtBytes(data.cacheBytes);$('#cache-limit').textContent=`of ${fmtBytes(data.cacheLimitBytes)}`;$('#cache-meter').style.width=`${Math.min(100,(data.cacheBytes/data.cacheLimitBytes)*100)||0}%`;$('#version').textContent=`tGateway ${data.version}`;
   $('#torrent-list').innerHTML=ts.length?ts.map(t=>{const p=Math.max(0,Math.min(100,(t.progress||0)*100));const name=t.name||t.selected_file||t.info_hash||t.id;return `<article class="torrent"><div class="torrent-top"><div style="min-width:0"><div class="torrent-name" title="${esc(name)}">${esc(name)}</div><div class="torrent-status">${esc(t.status)} · ${p.toFixed(1)}%</div></div><button class="danger" data-remove="${esc(t.id)}">Remove</button></div><div class="progress"><b style="width:${p}%"></b></div><div class="torrent-meta"><div class="torrent-stats"><span>↓ ${fmtRate(t.downloadRate)}</span><span>↑ ${fmtRate(t.uploadRate)}</span><span>${t.peers||0} peers</span><span>${t.seeds||0} seeds</span></div><span>${t.active_streams||0} active streams</span></div></article>`}).join(''):'<div class="empty"><strong>No active torrents</strong>Add a magnet link, info hash, or torrent URL above.</div>';
 }
 async function refresh(){if(busy)return;busy=true;try{render(await request('ui/api/status'))}catch(e){$('#health').className='badge';$('#health').innerHTML='<i></i> Offline';$('#torrent-list').innerHTML=`<div class="error-box">${esc(e.message)}</div>`}finally{busy=false}}
 async function loadIntegration(){try{const data=await request('ui/api/integration');manifestPath=data.manifestPath;if(data.publicBaseUrl)$('#gateway-url').value=data.publicBaseUrl;if(data.manifestUrl)showManifest(data.manifestUrl)}catch(e){const m=$('#manifest-message');m.className='message error';m.textContent=e.message}}
 async function loadSettings(){try{const data=await request('ui/api/settings');$('#max-cache-gb').value=data.maxCacheGb;$('#cleanup-hours').value=data.cleanupAfterHours}catch(e){const m=$('#settings-message');m.className='message error';m.textContent=e.message}}
 function showManifest(url){$('#manifest-url').value=url;$('#install-stremio').href=url.replace(/^https?:\/\//,'stremio://');$('#manifest-result').hidden=false}
-$('#generate-manifest').addEventListener('click',()=>{const m=$('#manifest-message');m.className='message';const base=$('#gateway-url').value.trim().replace(/\/$/,'');try{const parsed=new URL(base);if(!['http:','https:'].includes(parsed.protocol))throw new Error();if(parsed.protocol!=='https:'&&!['127.0.0.1','localhost'].includes(parsed.hostname)){m.className='message error';m.textContent='Stremio normally requires HTTPS for non-localhost add-ons.'}else m.textContent='Manifest ready.';showManifest(base+manifestPath)}catch{m.className='message error';m.textContent='Enter a valid HTTP or HTTPS gateway URL.'}});
+$('#generate-manifest').addEventListener('click',()=>{const m=$('#manifest-message');m.className='message';const base=$('#gateway-url').value.trim().replace(/\/$/,'');try{const parsed=new URL(base);if(!['http:','https:'].includes(parsed.protocol))throw new Error();if(parsed.protocol!=='https:'&&!['127.0.0.1','localhost'].includes(parsed.hostname)){m.className='message error';m.textContent='Stremio normally requires HTTPS for non-localhost add-ons.'}else m.textContent='Manifest ready.';showManifest(base+manifestPath)}catch{m.className='message error';m.textContent='Enter a valid HTTP or HTTPS tGateway URL.'}});
 $('#copy-manifest').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('#manifest-url').value);$('#manifest-message').textContent='Manifest URL copied.'}catch{$('#manifest-url').select();$('#manifest-message').textContent='Select and copy the manifest URL.'}});
 $('#source-type').addEventListener('change',e=>{$('#source').placeholder={magnet:'magnet:?xt=urn:btih:…',infoHash:'40 or 64 character info hash',torrentUrl:'https://example.com/file.torrent'}[e.target.value]});
 $('#add-form').addEventListener('submit',async e=>{e.preventDefault();const m=$('#form-message');m.className='message';m.textContent='Adding torrent…';try{await request('ui/api/torrents',{method:'POST',body:JSON.stringify({[$('#source-type').value]:$('#source').value.trim()})});$('#source').value='';m.textContent='Torrent added.';await refresh()}catch(err){m.className='message error';m.textContent=err.message}});

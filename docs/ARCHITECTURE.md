@@ -1,10 +1,10 @@
-# Architecture
+# tGateway architecture
 
 ## Data path
 
 ```text
 Fusion (Apple TV)
-  -> Gateway Stremio adapter
+  -> tGateway Stremio adapter
        -> AIOStreams 2.32.1 GET /api/v1/search
             -> Prowlarr / Torrentio / Comet / MediaFusion / other configured sources
             -> AIOStreams matching, filters, debrid checking, deduplication, sorting, formatting
@@ -45,7 +45,7 @@ Cleanup first removes inactive torrents older than `cleanup_after_hours`, then e
 ## Trust boundaries
 
 - Management routes require a bearer token by default.
-- Fusion playback uses path-bound, expiring HMAC signatures because Stremio clients cannot attach the gateway bearer header.
+- Fusion playback uses path-bound, expiring HMAC signatures because Stremio clients cannot attach the tGateway bearer header.
 - The Stremio manifest uses a derived, non-bearer access token in its path.
 - Metadata paths must be relative POSIX paths without traversal; symlinks are rejected; reads use `O_NOFOLLOW` when available.
 - `torrentUrl` follows at most five validated redirects, has a size cap, and blocks non-global addresses unless explicitly allowed.

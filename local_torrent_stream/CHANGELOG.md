@@ -1,4 +1,8 @@
-# Changelog
+# tGateway changelog
+
+## 0.3.1
+
+- Renamed the application to tGateway across Home Assistant, the web UI, API and Stremio metadata, container labels, and documentation.
 
 ## 0.3.0
 
