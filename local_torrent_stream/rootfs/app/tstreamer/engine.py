@@ -617,13 +617,12 @@ class TorrentManager:
         keep_behind: bool = False,
     ) -> None:
         ti = entry.handle.torrent_file()
-        files = ti.files()
         piece_count = ti.num_pieces()
-        first = files.map_file(item.index, cursor, 1).piece
+        first = ti.map_file(item.index, cursor, 1).piece
         urgent_offset = min(item.size - 1, cursor + urgent_bytes - 1)
-        last = files.map_file(item.index, urgent_offset, 1).piece
+        last = ti.map_file(item.index, urgent_offset, 1).piece
         ahead_offset = min(item.size - 1, cursor + ahead_bytes - 1)
-        ahead_last = files.map_file(item.index, ahead_offset, 1).piece
+        ahead_last = ti.map_file(item.index, ahead_offset, 1).piece
         piece_priorities = [0] * piece_count
         for piece in range(first, min(last + 1, piece_count)):
             piece_priorities[piece] = 7
@@ -639,7 +638,7 @@ class TorrentManager:
                 pass
         if keep_behind:
             behind_offset = max(0, cursor - self.settings.seek_buffer_bytes)
-            behind_first = files.map_file(item.index, behind_offset, 1).piece
+            behind_first = ti.map_file(item.index, behind_offset, 1).piece
             for piece in range(behind_first, first):
                 piece_priorities[piece] = max(piece_priorities[piece], 2)
         entry.handle.prioritize_pieces(piece_priorities)
@@ -656,9 +655,9 @@ class TorrentManager:
     async def _wait_for_file_range(
         self, entry: Entry, item: TorrentFile, start: int, end: int
     ) -> None:
-        files = entry.handle.torrent_file().files()
-        first = files.map_file(item.index, start, 1).piece
-        last = files.map_file(item.index, end, 1).piece
+        ti = entry.handle.torrent_file()
+        first = ti.map_file(item.index, start, 1).piece
+        last = ti.map_file(item.index, end, 1).piece
         last_completed = -1
         deadline = time.monotonic() + self.settings.stream_idle_timeout_seconds
         while True:

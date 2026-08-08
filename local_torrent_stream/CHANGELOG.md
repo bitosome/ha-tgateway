@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Fixed zero-byte playback responses by mapping file offsets through libtorrent's `torrent_info` API.
+- Restored range streaming for selected episodes in multi-file torrent packs.
+
 ## 0.2.0
 
 - Added a responsive Home Assistant Ingress web UI.

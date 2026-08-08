@@ -1,6 +1,6 @@
 name: Local Torrent Stream Gateway
 description: Seekable local HTTP playback for user-authorized torrents, with an AIOStreams adapter
-version: "0.2.0"
+version: "0.2.1"
 slug: local_torrent_stream
 url: https://github.com/bitosome/ha-tgateway
 init: false
